@@ -341,11 +341,11 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
       <p>Part 2 of Ready to shop. Bring these 3 products. They don't need a price label: GuideCart knows today's test prices.</p>
       <ul class="items">
         <li><span class="name">Evian still water, 500ml · 85p</span></li>
-        <li><span class="name">Barebells cookies &amp; cream protein bar, 55g · £2.50 (contains milk)</span></li>
+        <li><span class="name">Barebells cookies &amp; cream protein bar, 55g · £2.50</span></li>
         <li><span class="name">Rio Mare tuna in olive oil, 160g · £2.30</span></li>
       </ul>
-      <p class="muted" style="font-size:.95rem">Start test shopping makes Evian and Rio Mare your whole list (the Barebells bar contains milk, so GuideCart won't put it on the list, and warns you when it sees it) and turns the camera on. Walk along the shelves: GuideCart says where each one is ("Evian water, on your right, middle shelf"). Hold it up to the camera and it goes in your basket, with its price.</p>
-      <p style="font-weight:700">⚠ Demo shopper: allergic to milk, alcohol and chocolate.</p>
+      <p class="muted" style="font-size:.95rem">Start test shopping makes these 3 your whole list and turns the camera on. Walk along the shelves: GuideCart says where each one is ("Evian water, on your right, middle shelf"). Hold it up to the camera and it goes in your basket, with its price.</p>
+      <p style="font-weight:700">⚠ Demo shopper: allergic to chocolate.</p>
       <p class="muted" id="testState" style="font-size:.95rem;font-weight:700"></p>
     </div>
     <button type="button" class="primary" id="testStart">▶ Start test shopping</button>
@@ -483,7 +483,7 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
       <p class="muted" id="apiNote" style="font-size:.95rem"></p>
     </div>
     <button type="button" id="showOnb">Show introduction again</button>
-    <p class="muted" style="font-size:.9rem;text-align:center">GuideCart version 2026-11-28 (update 34)</p>
+    <p class="muted" style="font-size:.9rem;text-align:center">GuideCart version 2026-11-28 (update 35)</p>
   </section>
 </div>
 
@@ -556,23 +556,20 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
   // Classroom test mode: today's prices for products brought in without a price label
   const TEST_STORE = [
     { name: "Evian water", size: "500ml", price: 0.85, keys: ["evian", "still water", "mineral water", "natural mineral"] },
-    { name: "Barebells protein bar", size: "55g", price: 2.50, allergens: ["milk"], keys: ["barebells", "bare bells", "protein bar", "cookies & cream", "cookies and cream", "cookies n cream"] },
+    { name: "Barebells protein bar", size: "55g", price: 2.50, keys: ["barebells", "bare bells", "protein bar", "cookies & cream", "cookies and cream", "cookies n cream"] },
     { name: "Rio Mare tuna", size: "160g", price: 2.30, keys: ["rio mare", "riomare", "tuna"] },
   ];
   // Demo shopper profile: allergic to milk (shown on the Test screen)
-  const ALLERGIES = ["milk", "alcohol", "chocolate"];
+  const ALLERGIES = ["chocolate"]; // demo shopper: allergic to chocolate only
   // Words on a pack that mean it contains one of the shopper's allergies
   const ALLERGY_WORDS = {
     chocolate: /\b(chocolate|choc|cocoa|cacao|nutella|kit ?kat|dairy milk|galaxy|twix|snickers|mars bar|bounty|maltesers|m&m|ferrero|lindt|toblerone|brownie|mocha|oreo)\b/i,
-    alcohol: /\b(alcohol|wine|beer|lager|ale|cider|prosecco|champagne|cava|vodka|gin|whisky|whiskey|rum|tequila|brandy|liqueur|baileys|spirits?|sake|port|sherry)\b/i,
-    milk: /\b(milk|dairy|cheese|butter|yogh?urt|cream|whey|lactose)\b/i,
   };
   // Which of the shopper's allergies this product has: from the test product, its name, and what Claude read on the pack
   function allergensOf(text, fromClaude) {
     const st = testStoreItem(text), out = new Set((st && st.allergens) || []);
     ALLERGIES.forEach(a => { if (ALLERGY_WORDS[a] && ALLERGY_WORDS[a].test(String(text || ""))) out.add(a); });
     (Array.isArray(fromClaude) ? fromClaude : []).forEach(a => { a = String(a).toLowerCase(); if (ALLERGIES.includes(a)) out.add(a); });
-    if (/\b(non[- ]?alcoholic|alcohol[- ]free|0\.0%?)\b/i.test(String(text || ""))) out.delete("alcohol");
     return ALLERGIES.filter(a => out.has(a));
   }
   const andList = (xs) => xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1];
@@ -794,9 +791,9 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
     const was = settings.testStore === "on";
     settings.testStore = "on"; applySettings();
     // MVP test: the list is just the 3 test products
-    items = ["evian water 500ml", "rio mare tuna"].map(n => ({ name: n, done: false })); saveItems(); // Barebells has milk: it can't be on the list
+    items = ["evian water 500ml", "barebells protein bar", "rio mare tuna"].map(n => ({ name: n, done: false })); saveItems();
     renderTest(); go("shop"); setMode("find", true);
-    say("Test shopping on. Your list: Evian water and Rio Mare tuna.");
+    say("Test shopping on. Your list: Evian water, Barebells protein bar and Rio Mare tuna.");
     if (!stream) askCamera(null);
   };
   const endTest = () => { settings.testStore = "off"; applySettings(); renderTest(); say("Test shopping off."); };
@@ -1864,7 +1861,7 @@ Reply with ONLY JSON:
   }
   // The live guide with Claude: one small photo about every 2 seconds. Claude says what is close,
   // what is around, and names a product held up to the camera. Nothing runs on the phone itself.
-  let phoneUntil = 0, guidePace = 2800; // ms between looks: stays under a new account's per-minute limit
+  let phoneUntil = 0, guidePace = 2800, prevNear = []; // ms between looks: stays under a new account's per-minute limit
   let lastProduct = { key: "", t: 0 }, guideFails = 0, lastListSeen = { key: "", t: 0 }, announced = {};
   function findOnList(text) {
     if (!ok(text)) return null;
@@ -1889,14 +1886,18 @@ Reply with ONLY JSON:
 Shopping list: ${JSON.stringify(list)}. Also known: Evian water, Barebells protein bar, Rio Mare tuna.
 "obstacles": EVERYTHING they could bump into or trip over within about 3 steps: people, trolleys, baskets, boxes, chairs, tables, furniture, display stands, doors, walls, steps, bags on the floor. Nearest first, up to 3, with "steps" (1, 2 or 3) and side. Never a product held up to the camera, and never the shelf, table or counter the products are on.
 "type": "danger" if an obstacle is within about one step right in their path; "held" if a product is held up to the camera, in a hand, or fills the middle of the picture (read its brand and name); otherwise "other".
-"nearby": YOUR MAIN JOB. Every product, bottle, can, jar, box, packet, bar or fruit you can see anywhere in the picture (on a shelf, table, counter, fridge or in a hand), nearest first, up to 4, even small, partly visible or a little blurry. Read the brand on the pack if you can (e.g. "Evian still water", "Barebells protein bar", "Rio Mare tuna"); otherwise describe it ("a water bottle", "a tin of tuna"). Fill this whenever any product is visible, even if you named it before. For each, "allergens": which of ${JSON.stringify(ALLERGIES)} it clearly contains (e.g. a chocolate bar: ["chocolate", "milk"]; wine or beer: ["alcohol"]), else [].
+"nearby": YOUR MAIN JOB. The products you can CLEARLY identify in the picture (on a shelf, table, counter, fridge or in a hand), nearest first, up to 4. Read the brand on the pack when you can (e.g. "Evian still water", "Cadbury Dairy Milk chocolate", "Rio Mare tuna"). For each, "sure": true only if you can read its name or it is unmistakable. NEVER guess a product type from colour or shape alone: if the picture is blurry or dark, or you are not sure, leave it out. An empty list is fine.
 "scene": only if NO product is visible: people or obstacles around, at most 6 words. Never describe the room type (no "living room", "a room", "bedroom", "kitchen").
 JSON only, short values:
-{"obstacles": [{"name": "", "side": "left|ahead|right", "steps": 1}], "nearby": [{"name": "", "side": "left|ahead|right", "shelf": "top|middle|bottom|null", "price": number or null, "allergens": []}], "type": "danger|held|other", "held_allergens": [], "name": "the held product or the obstacle, or null", "size": "as printed or null", "list_item": "shopping-list item the held product matches, or null", "side": "left|ahead|right", "price": number or null, "scene": ""}`, c, { fast: false, max: 768, tokens: 1000 }); // the smarter model reads products much better
+{"obstacles": [{"name": "", "side": "left|ahead|right", "steps": 1}], "nearby": [{"name": "", "side": "left|ahead|right", "shelf": "top|middle|bottom|null", "price": number or null, "sure": true}], "type": "danger|held|other", "name": "the held product or the obstacle, or null", "size": "as printed or null", "list_item": "shopping-list item the held product matches, or null", "side": "left|ahead|right", "price": number or null, "scene": ""}`, c, { fast: false, max: 768, tokens: 700 }); // the smarter model reads products much better
         if (!walking || gen !== walkGen) return;
         guideFails = 0;
         const type = String(r.type || "other"), name = ok(r.name) ? String(r.name) : "";
-        const near = (Array.isArray(r.nearby) ? r.nearby : []).filter(n => n && ok(n.name)).slice(0, 4);
+        const raw = (Array.isArray(r.nearby) ? r.nearby : []).filter(n => n && ok(n.name)).slice(0, 4);
+        const seenBefore = (n) => core(n.name).some(w => prevNear.some(p => core(p).includes(w)));
+        const near = raw.filter(n => n.sure === true || seenBefore(n)); // no guesses: sure, or seen twice in a row
+        if (raw.length > near.length) logEv("Not sure yet: " + raw.filter(n => !near.includes(n)).map(n => n.name).join(", "));
+        prevNear = raw.map(n => n.name);
         const obs = (Array.isArray(r.obstacles) ? r.obstacles : []).filter(o => o && ok(o.name)).slice(0, 3);
         logEv("Guide: " + type + (name ? " · " + name : "") + (obs.length ? " · obstacles: " + obs.map(o => o.name + " " + o.steps).join(", ") : "") + (near.length ? " · nearby: " + near.map(n => n.name).join(", ") : "") + (r.scene ? " · scene: " + r.scene : ""));
         $("seeing").hidden = false; $("seeing").textContent = "⚠ Live guide on · " + (name || near.map(n => n.name).join(", ") || r.scene || "looking…");
@@ -1961,8 +1962,11 @@ JSON only, short values:
         if (e && e.code === "rate_limited") { guidePace = Math.min(7000, guidePace + 1000); logEv("Claude busy: waiting " + Math.round(e.wait / 1000) + "s, then one look every " + (guidePace / 1000) + "s"); await sleep(e.wait || 5000); continue; }
         if (e && e.code === "upstream_error") { await sleep(2000); continue; }
         if (e && ["bad_key", "no_credit"].includes(e.code)) { visionFailed(e); if (walking && gen === walkGen) startPhoneWalk(true); return; }
-        if (++guideFails >= 6) { logEv("No connection to Claude: using the phone AI for 30 s"); phoneUntil = Date.now() + 30000; if (walking && gen === walkGen) startPhoneWalk(true); return; }
-        await sleep(1000);
+        // weak or no internet: keep trying Claude (the phone AI is too heavy and froze the iPhone)
+        guideFails++;
+        $("seeing").hidden = false; $("seeing").textContent = "⚠ Live guide on · waiting for internet";
+        if (guideFails === 3) guideTry("Weak internet. Walk carefully.", {}, 1);
+        await sleep(Math.min(5000, 1000 * guideFails));
       }
       guidePace = Math.max(2500, guidePace - 100); // speed back up slowly after a busy spell
       await sleep(Math.max(300, guidePace - (Date.now() - t0)));
@@ -2616,7 +2620,7 @@ You can see the person's shopping list, purchase history and the last thing they
 If the person asks to add something they bought in the last 8 days (see recent_purchases), first ask "Are you sure? You bought it last week" (use the real number of days), and add it only if they say yes. If they ask when they last bought something, answer from recent_purchases with the day and price.
 You can change the shopping list, but ONLY after the person has clearly agreed. First ask ("Remove bread from your list?"); only when they say yes in their next message, return the action.
 The app layout: bottom bar from left to right: Home, My list, Shop, Test, Settings. Start shopping turns the camera on; while it is on, GuideCart warns about things close ahead, says what is around and names products held up to it. Shop has three modes at the top: Find product, Compare prices, Read text; then the camera, the big Check button, Start camera, Take photo and Sample photo. Test (Part 2) is test shopping with Evian water, a Barebells bar and Rio Mare tuna, whose prices GuideCart knows.
-The person's allergies are in APP DATA (allergies). Never add a product with one of these allergies to their list: say "You're allergic to milk, so I haven't added it." If they ask about a product that contains one (e.g. the Barebells protein bar contains milk; chocolate, wine and beer too), warn them: "It contains milk. You're allergic to milk. Look for another option."
+The person's allergies are in APP DATA (allergies). Never add a product with one of these allergies to their list: say "You're allergic to milk, so I haven't added it." If they ask about a product that contains one (the demo shopper is allergic to chocolate), warn them: "It contains chocolate. You're allergic to chocolate. Look for another option."
 Safety: never invent product details; if you don't know, say so and suggest Check product, reading the label or asking staff. Never say a product is safe for an allergy; always add "Please double-check the label or ask staff." Say when you're not sure. You can't guide people around the shop or warn about obstacles yourself; the camera can warn about things close ahead, but they should still use their cane, guide dog or ask staff. Never talk about API keys, credit, servers or errors.
 Reply with ONLY a JSON object: {"say": "what to say aloud", "action": null or {"type": "add_items" | "remove_items" | "mark_bought", "items": ["item names"]}}`;
   const agentTurns = [];
