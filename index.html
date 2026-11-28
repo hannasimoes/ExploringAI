@@ -482,7 +482,7 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
       <p class="muted" id="apiNote" style="font-size:.95rem"></p>
     </div>
     <button type="button" id="showOnb">Show introduction again</button>
-    <p class="muted" style="font-size:.9rem;text-align:center">GuideCart version 2026-11-28 (update 31)</p>
+    <p class="muted" style="font-size:.9rem;text-align:center">GuideCart version 2026-11-28 (update 32)</p>
   </section>
 </div>
 
@@ -586,6 +586,20 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
   // echo = the name of a button just pressed. Echoes interrupt anything; a message that follows
   // an echo waits for it to finish instead of cutting it off.
   let echoSpeaking = false;
+  // Our own record of when the app's speech will be over. iPhone sometimes keeps reporting
+  // "still speaking" forever, which made the live guide wait in silence.
+  let speechUntil = 0;
+  const voiceBusy = () => Date.now() < speechUntil;
+  if (window.speechSynthesis) {
+    const _speak = speechSynthesis.speak.bind(speechSynthesis), _cancel = speechSynthesis.cancel.bind(speechSynthesis);
+    speechSynthesis.speak = (u) => {
+      const est = Date.now() + String(u.text || "").length * 68 / (u.rate || 1) + 700;
+      speechUntil = Math.max(speechUntil, Date.now(), est);
+      try { u.addEventListener("end", () => { if (Date.now() > speechUntil - 400) speechUntil = Date.now(); }); } catch (_) {}
+      return _speak(u);
+    };
+    speechSynthesis.cancel = () => { speechUntil = 0; return _cancel(); };
+  }
   function say(text, { echo = false } = {}) {
     if (!text) return;
     if (!listening) audioMode("playback");
@@ -1364,7 +1378,7 @@ Reply with ONLY JSON:
     try { await video.play(); } catch (_) { await new Promise(r => setTimeout(r, 300)); await video.play().catch(() => {}); }
     setChip(); $("camBtn").textContent = "■ Stop camera";
     $("aimBtn").hidden = false;
-    status("ok", (viaGlasses ? "Glasses connected." : "Camera on.") + (mode === "find" ? " I'll warn you about anything close and name the products I see." : mode === "read" ? " Hold the text in front of the camera. I'll read it when it's clear." : " Point at price label " + (nextLabel() || "A") + ". I'll read it as soon as it's clear."));
+    status("ok", (viaGlasses ? "Glasses connected." : "Camera on.") + (mode === "find" ? " Walk slowly." : mode === "read" ? " Hold the text in front of the camera. I'll read it when it's clear." : " Point at price label " + (nextLabel() || "A") + ". I'll read it as soon as it's clear."));
     if (!afterCamera) setTimeout(() => modeCamera(), 300);
     return true;
   }
@@ -1613,7 +1627,7 @@ Reply with ONLY JSON:
       if (!words || words.length < 4) return;
       const key = norm(words).slice(0, 40);
       if (heardText[key] && Date.now() - heardText[key] < 30000) return;
-      if (window.speechSynthesis && (speechSynthesis.speaking || speechSynthesis.pending) && !pending().find(i => norm(words).includes(stem(i.name)))) return;
+      if (voiceBusy() && !pending().find(i => norm(words).includes(stem(i.name)))) return;
       heardText[key] = Date.now();
       const listItem = pending().find(i => norm(words).includes(stem(i.name)));
       const firstLine = words.split(". ")[0].split(" ").slice(0, 6).join(" ");
@@ -1721,7 +1735,7 @@ Reply with ONLY JSON:
     const fresh = Object.values(seenNow).filter(f => !lastHeard[f.name] || now - lastHeard[f.name] > 20000);
     if (!fresh.length) return;
     const listed = fresh.filter(f => onList(f.name)), others = fresh.filter(f => !onList(f.name));
-    const talking = window.speechSynthesis && (speechSynthesis.speaking || speechSynthesis.pending);
+    const talking = voiceBusy();
     if (!listed.length && talking) return; // don't pile up chatter
     // Priority: list items, then anything very close, then up to two other things. Scene guesses only when nothing else.
     const close = others.filter(f => f.near && !f.scene), placed = others.filter(f => !f.near && !f.scene), scene = others.filter(f => f.scene);
@@ -1770,9 +1784,9 @@ Reply with ONLY JSON:
     if (settings.voice === "sr") { $("live").textContent = msg; return true; }
     if (settings.voice !== "app" || !window.speechSynthesis) return true;
     const now = Date.now();
-    if (!urgent && (speechSynthesis.speaking || speechSynthesis.pending || now < guideQuietUntil)) return false;
+    if (!urgent && (voiceBusy() || now < guideQuietUntil)) return false;
     if (urgent) { try { speechSynthesis.cancel(); } catch (_) {} }
-    guideQuietUntil = now + msg.length * 75 + 2500; // in case the phone never says it finished
+    guideQuietUntil = now + Math.min(8000, msg.length * 70 + 1500); // in case the phone never says it finished
     const go = () => {
       if (!walking) { guideQuietUntil = 0; return; }
       const u = applyVoice(new SpeechSynthesisUtterance(msg)); u.rate = 1;
@@ -1782,20 +1796,36 @@ Reply with ONLY JSON:
     if (tone) beep(tone, 100).then(go); else go();
     return true;
   }
+  // Anything that can't be said right now waits its turn (up to 7 s) instead of being lost.
+  // The most important waiting message wins: Stop > Careful / list item > other products.
+  let guideQueue = [], guideTicker = 0;
+  function guideTry(msg, opts, prio, after) {
+    if ((opts && opts.urgent) || !guideQueue.length) { if (guideVoice(msg, opts)) { if (after) after(); return true; } } // Stop always cuts in
+    if (guideQueue.some(q => q.msg === msg)) return true;
+    guideQueue.push({ msg, opts, prio, t: Date.now(), after });
+    guideQueue.sort((a, b) => b.prio - a.prio || a.t - b.t); guideQueue = guideQueue.slice(0, 4);
+    if (!guideTicker) guideTicker = setInterval(() => {
+      guideQueue = guideQueue.filter(q => Date.now() - q.t < (q.prio >= 2 ? 9000 : 5000)); // old news is dropped
+      if (!walking || !guideQueue.length) { guideQueue = []; clearInterval(guideTicker); guideTicker = 0; return; }
+      const q = guideQueue[0]; if (guideVoice(q.msg, q.opts)) { guideQueue.shift(); if (q.after) q.after(); }
+    }, 350);
+    return true;
+  }
   // Obstacle warnings: "Stop" for something right in front; "Careful" only for things ahead, never twice in a row
   function warnNow(name, lvl, sd) {
     const now = Date.now(), kind = norm(name);
     if (lvl === 1 && sd !== "ahead") return false;                 // things beside you are fine at 2 steps
-    if (lastWarn.key === kind && now - lastWarn.t < 15000) return false; // same thing: once every 15 s
+    if (lastWarn.key === kind && now - lastWarn.t < 15000 && lvl <= (lastWarn.lvl || 1)) return false; // same thing: once every 15 s, unless it got closer
     if (now - lastWarn.t < 6000 && !(lvl === 2 && sd === "ahead")) return false; // at most one warning every 6 s
     const msg = lvl === 2
       ? (sd === "ahead" ? `Stop. ${cap(name)} in front of you.` : `${cap(name)} very close, on your ${sd}.`)
       : `Careful, ${name} ahead.`;
-    const said = guideVoice(msg, { urgent: lvl === 2 && sd === "ahead", tone: lvl === 2 ? 330 : 440 });
-    if (!said) return false;
-    lastWarn = { key: kind, t: now };
-    $("statusIc").textContent = "⚠"; $("statusText").textContent = msg; $("statusBox").classList.add("error");
-    logEv("Warning: " + msg);
+    lastWarn = { key: kind, t: now, lvl };
+    if (lvl === 2 && sd === "ahead") guideQueue = guideQueue.filter(q => !/^(Careful|Stop)\b/.test(q.msg)); // Stop replaces older warnings; list items keep waiting
+    guideTry(msg, { urgent: lvl === 2 && sd === "ahead", tone: lvl === 2 ? 330 : 440 }, lvl === 2 ? 3 : 2, () => {
+      $("statusIc").textContent = "⚠"; $("statusText").textContent = msg; $("statusBox").classList.add("error");
+      logEv("Warning: " + msg);
+    });
     return true;
   }
   // The live guide with Claude: one small photo about every 2 seconds. Claude says what is close,
@@ -1809,7 +1839,7 @@ Reply with ONLY JSON:
   }
   async function claudeWalkLoop(gen) {
     logEv("Live guide with Claude started");
-    guideQuietUntil = Date.now() + 4500; // let "Camera on…" finish first
+    guideQuietUntil = 0;
     $("seeing").hidden = false; $("seeing").textContent = "⚠ Live guide on · looking…";
     while (walking && gen === walkGen) {
       if (!stream || busy || talking || document.hidden || !video.videoWidth) { await sleep(600); continue; }
@@ -1838,19 +1868,19 @@ JSON only, short values:
         const sd = ["left", "right"].includes(r.side) ? r.side : "ahead";
         const speakNow = (msg, icon, chime) => {
           if (/\bnot (a|in a|an?) ?(supermarket|shop|store|grocery)|isn'?t (a )?(supermarket|shop|store)|no (supermarket|shop|store)\b/i.test(msg)) { logEv("Skipped: " + msg); return; }
-          if (!guideVoice(msg, { tone: chime ? 990 : 0 })) return false; // still talking: say it next time instead of piling up
-          $("statusIc").textContent = icon; $("statusText").textContent = msg; $("statusBox").classList.remove("error");
-          return true;
+          return guideTry(msg, { tone: chime ? 990 : 0 }, chime ? 2 : 1, () => { // waits its turn if something is being said
+            $("statusIc").textContent = icon; $("statusText").textContent = msg; $("statusBox").classList.remove("error");
+          });
         };
-        const speaking = () => window.speechSynthesis && (speechSynthesis.speaking || speechSynthesis.pending);
+        const speaking = voiceBusy;
         const now = Date.now();
         // nearest obstacle within 2 steps that we haven't just warned about (a held product is never an obstacle)
         const holder = near.length ? /\b(shelf|shelves|table|counter|worktop|desk|fridge|display)\b/i : null;
-        const o1 = type === "held" ? null : obs.find(o => +o.steps <= 2 && !(holder && holder.test(o.name)) && !(announced["obs:" + norm(o.name)] > now - 8000));
+        const o1 = type === "held" ? null : obs.find(o => +o.steps <= 2 && !(holder && holder.test(o.name)) && !(announced["obs:" + norm(o.name) + ":" + (+o.steps <= 1 ? 2 : 1)] > now - 8000));
         let warned = 0;
         if (type === "danger" || o1) {
           const o = o1 || { name: name || "something", side: r.side, steps: 1 };
-          if (warnNow(bare(String(o.name).toLowerCase()), +o.steps <= 1 ? 2 : 1, ["left", "right"].includes(o.side) ? o.side : "ahead")) { announced["obs:" + norm(o.name)] = now; warned = 1; }
+          if (warnNow(bare(String(o.name).toLowerCase()), +o.steps <= 1 ? 2 : 1, ["left", "right"].includes(o.side) ? o.side : "ahead")) { announced["obs:" + norm(o.name) + ":" + (+o.steps <= 1 ? 2 : 1)] = now; warned = 1; }
         }
         if (warned) { /* one sentence per look: products next time */ }
         else if (type === "held" && name && mode !== "read") {
@@ -2130,7 +2160,7 @@ JSON only, short values:
         const r = await apiVision(`A blind person is holding printed text (a menu, sign, leaflet, label or screen) in front of the phone camera. Is there printed text in the middle of the picture that is big and sharp enough to read? Ignore the room around it. JSON: {"ready": true or false, "hint": "if not ready, at most 6 words: move closer, move back, hold still, turn it round, or null"}`, c, { fast: true, tokens: 80 });
         if (gen !== readWatchGen || mode !== "read") return;
         if (r.ready) { lastReadAt = Date.now(); logEv("Read text: text ready, reading"); await runCheck(); lastReadAt = Date.now(); }
-        else if (ok(r.hint) && Date.now() - lastHint > 6000 && !(window.speechSynthesis && speechSynthesis.speaking)) { lastHint = Date.now(); say(cap(String(r.hint).replace(/\.$/, "")) + "."); }
+        else if (ok(r.hint) && Date.now() - lastHint > 6000 && !voiceBusy()) { lastHint = Date.now(); say(cap(String(r.hint).replace(/\.$/, "")) + "."); }
       } catch (e) { logEv("Read text watch: " + (e && (e.code || e.message))); await sleep(2000); }
     }
   }
@@ -2153,7 +2183,7 @@ JSON only, short values:
         if (r.ready && other && ok(r.product) && norm(r.product) === norm(other)) {
           if (Date.now() - lastHint > 7000) { lastHint = Date.now(); say("That's label A again. Point at the second price label."); }
         } else if (r.ready) { lastAt = Date.now(); logEv("Compare: label " + slot + " ready, reading"); await runCheck(); lastAt = Date.now(); }
-        else if (ok(r.hint) && Date.now() - lastHint > 7000 && !(window.speechSynthesis && speechSynthesis.speaking)) { lastHint = Date.now(); say(cap(String(r.hint).replace(/\.$/, "")) + "."); }
+        else if (ok(r.hint) && Date.now() - lastHint > 7000 && !voiceBusy()) { lastHint = Date.now(); say(cap(String(r.hint).replace(/\.$/, "")) + "."); }
       } catch (e) { logEv("Compare watch: " + (e && (e.code || e.message))); await sleep(e && e.wait ? e.wait : 2000); }
     }
   }
