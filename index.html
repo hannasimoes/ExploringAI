@@ -341,11 +341,11 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
       <p>Part 2 of Ready to shop. Bring these 3 products. They don't need a price label: GuideCart knows today's test prices.</p>
       <ul class="items">
         <li><span class="name">Evian still water, 500ml · 85p</span></li>
-        <li><span class="name">Barebells cookies &amp; cream protein bar, 55g · £2.50</span></li>
+        <li><span class="name">Barebells cookies &amp; cream protein bar, 55g · £2.50 (contains milk)</span></li>
         <li><span class="name">Rio Mare tuna in olive oil, 160g · £2.30</span></li>
       </ul>
-      <p class="muted" style="font-size:.95rem">Start test shopping makes these 3 your whole list and turns the camera on. Walk along the shelves: GuideCart says where each one is ("Evian water, on your right, middle shelf"). Hold it up to the camera and it goes in your basket, with its price.</p>
-      <p style="font-weight:700">⚠ Demo shopper: allergic to chocolate.</p>
+      <p class="muted" style="font-size:.95rem">Start test shopping makes Evian and Rio Mare your whole list. Show the Barebells bar to hear the allergy warning (it contains milk) and turns the camera on. Walk along the shelves: GuideCart says where each one is ("Evian water, on your right, middle shelf"). Hold it up to the camera and it goes in your basket, with its price.</p>
+      <p style="font-weight:700">⚠ Demo shopper: allergic to chocolate and milk.</p>
       <p class="muted" id="testState" style="font-size:.95rem;font-weight:700"></p>
     </div>
     <button type="button" class="primary" id="testStart">▶ Start test shopping</button>
@@ -483,7 +483,7 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
       <p class="muted" id="apiNote" style="font-size:.95rem"></p>
     </div>
     <button type="button" id="showOnb">Show introduction again</button>
-    <p class="muted" style="font-size:.9rem;text-align:center">GuideCart version 2026-11-28 (update 36)</p>
+    <p class="muted" style="font-size:.9rem;text-align:center">GuideCart version 2026-11-28 (update 37)</p>
   </section>
 </div>
 
@@ -556,14 +556,15 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
   // Classroom test mode: today's prices for products brought in without a price label
   const TEST_STORE = [
     { name: "Evian water", size: "500ml", price: 0.85, keys: ["evian", "still water", "mineral water", "natural mineral"] },
-    { name: "Barebells protein bar", size: "55g", price: 2.50, keys: ["barebells", "bare bells", "protein bar", "cookies & cream", "cookies and cream", "cookies n cream"] },
+    { name: "Barebells protein bar", size: "55g", price: 2.50, allergens: ["milk"], keys: ["barebells", "bare bells", "protein bar", "cookies & cream", "cookies and cream", "cookies n cream"] },
     { name: "Rio Mare tuna", size: "160g", price: 2.30, keys: ["rio mare", "riomare", "tuna"] },
   ];
   // Demo shopper profile: allergic to milk (shown on the Test screen)
-  const ALLERGIES = ["chocolate"]; // demo shopper: allergic to chocolate only
+  const ALLERGIES = ["chocolate", "milk"]; // demo shopper
   // Words on a pack that mean it contains one of the shopper's allergies
   const ALLERGY_WORDS = {
     chocolate: /\b(chocolate|choc|cocoa|cacao|nutella|kit ?kat|dairy milk|galaxy|twix|snickers|mars bar|bounty|maltesers|m&m|ferrero|lindt|toblerone|brownie|mocha|oreo)\b/i,
+    milk: /\b(milk|dairy|cheese|butter|yogh?urt|cream|whey|lactose)\b/i,
   };
   // Which of the shopper's allergies this product has: from the test product, its name, and what Claude read on the pack
   function allergensOf(text, fromClaude) {
@@ -791,9 +792,9 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
     const was = settings.testStore === "on";
     settings.testStore = "on"; applySettings();
     // MVP test: the list is just the 3 test products
-    items = ["evian water 500ml", "barebells protein bar", "rio mare tuna"].map(n => ({ name: n, done: false })); saveItems();
+    items = ["evian water 500ml", "rio mare tuna"].map(n => ({ name: n, done: false })); saveItems(); // Barebells has milk: it's the allergy demo, not on the list
     renderTest(); go("shop"); setMode("find", true);
-    say("Test shopping on. Your list: Evian water, Barebells protein bar and Rio Mare tuna.");
+    say("Test shopping on. Your list: Evian water and Rio Mare tuna.");
     if (!stream) askCamera(null);
   };
   const endTest = () => { settings.testStore = "off"; applySettings(); renderTest(); say("Test shopping off."); };
@@ -1933,7 +1934,7 @@ JSON only, short values:
             const price = st ? st.price : num(n.price);
             const alg = andList(algList);
             const nm = cap(st ? st.name : n.name);
-            const msg = alg ? `${nm}, ${side2}. Careful, you're allergic to ${alg}.`
+            const msg = alg ? `${nm}, ${side2}. It contains ${alg}. You're allergic to ${alg}. Choose another one.`
               : li ? `${nm}, ${side2}${shelf}.${price != null ? " " + pence(price) + "." : ""} On your list. ${nsd === "ahead" ? "Reach straight ahead" : "Reach to your " + nsd}, and hold it up to the camera.`
               : `${nm}, ${side2}${shelf}.${price != null ? " " + pence(price) + "." : ""}`;
             if (speakNow(msg, "★", !!li || !!alg)) { announced[norm(n.name)] = now; logEv("Said: " + msg); try { navigator.vibrate && navigator.vibrate([90, 60, 90]); } catch (_) {} }
@@ -2312,11 +2313,11 @@ JSON only, short values:
     if (allergy && allergy.length) {
       const what = andList(allergy);
       const nm = storeItem ? storeItem.name.split(" ").slice(-2).join(" ") : (r.product || "This product");
-      const said = `${cap(nm)}. Careful, you're allergic to ${what}. Look for another option.`;
+      const said = `${cap(nm)}. It contains ${what}. You're allergic to ${what}. Choose another one.`;
       const card2 = document.createElement("div"); card2.className = "result";
       card2.innerHTML = `<span class="conf low"><span aria-hidden="true">⚠</span> Allergy</span><div class="what"></div><p class="muted why"></p>`;
       card2.querySelector(".what").textContent = cap(desc);
-      card2.querySelector(".why").textContent = `Contains ${what}. You're allergic to ${what}. Look for another option.`;
+      card2.querySelector(".why").textContent = `Contains ${what}. You're allergic to ${what}. Choose another one.`;
       const okB = document.createElement("button"); okB.type = "button"; okB.className = "primary"; okB.textContent = "OK, I'll look for another";
       okB.onclick = () => { box.innerHTML = ""; status("info", "OK."); };
       card2.append(okB); box.append(card2);
@@ -2612,7 +2613,7 @@ You can see the person's shopping list, purchase history and the last thing they
 If the person asks to add something they bought in the last 8 days (see recent_purchases), first ask "Are you sure? You bought it last week" (use the real number of days), and add it only if they say yes. If they ask when they last bought something, answer from recent_purchases with the day and price.
 You can change the shopping list, but ONLY after the person has clearly agreed. First ask ("Remove bread from your list?"); only when they say yes in their next message, return the action.
 The app layout: bottom bar from left to right: Home, My list, Shop, Test, Settings. Start shopping turns the camera on; while it is on, GuideCart warns about things close ahead, says what is around and names products held up to it. Shop has three modes at the top: Find product, Compare prices, Read text; then the camera, the big Check button, Start camera, Take photo and Sample photo. Test (Part 2) is test shopping with Evian water, a Barebells bar and Rio Mare tuna, whose prices GuideCart knows.
-The person's allergies are in APP DATA (allergies). Never add a product with one of these allergies to their list: say "You're allergic to milk, so I haven't added it." If they ask about a product that contains one (the demo shopper is allergic to chocolate), warn them: "It contains chocolate. You're allergic to chocolate. Look for another option."
+The person's allergies are in APP DATA (allergies). Never add a product with one of these allergies to their list: say "You're allergic to milk, so I haven't added it." If they ask about a product that contains one (the demo shopper is allergic to chocolate and milk; the Barebells protein bar contains milk), warn them: "It contains milk. You're allergic to milk. Choose another one."
 Safety: never invent product details; if you don't know, say so and suggest Check product, reading the label or asking staff. Never say a product is safe for an allergy; always add "Please double-check the label or ask staff." Say when you're not sure. You can't guide people around the shop or warn about obstacles yourself; the camera can warn about things close ahead, but they should still use their cane, guide dog or ask staff. Never talk about API keys, credit, servers or errors.
 Reply with ONLY a JSON object: {"say": "what to say aloud", "action": null or {"type": "add_items" | "remove_items" | "mark_bought", "items": ["item names"]}}`;
   const agentTurns = [];
