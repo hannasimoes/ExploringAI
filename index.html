@@ -483,7 +483,7 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
       <p class="muted" id="apiNote" style="font-size:.95rem"></p>
     </div>
     <button type="button" id="showOnb">Show introduction again</button>
-    <p class="muted" style="font-size:.9rem;text-align:center">GuideCart version 2026-11-28 (update 35)</p>
+    <p class="muted" style="font-size:.9rem;text-align:center">GuideCart version 2026-11-28 (update 36)</p>
   </section>
 </div>
 
@@ -1873,8 +1873,7 @@ Reply with ONLY JSON:
     guideQuietUntil = 0;
     $("seeing").hidden = false; $("seeing").textContent = "⚠ Live guide on · looking…";
     while (walking && gen === walkGen) {
-      if (talking && $("talkPanel").hidden) { talking = false; dictating = false; logEv("Chat was left marked open: fixed"); } // never stay silent because of a closed chat
-      if (!stream || busy || talking || document.hidden || !video.videoWidth) { $("seeing").hidden = false; $("seeing").textContent = "⚠ Live guide paused" + (talking ? " while the chat is open" : busy ? " while checking" : ""); await sleep(600); continue; }
+      if (!stream || busy || talking || document.hidden || !video.videoWidth) { await sleep(600); continue; }
       const t0 = Date.now();
       try {
         const vw = video.videoWidth, vh = video.videoHeight, sc = Math.min(1, 800 / Math.max(vw, vh)); // big enough to read brands on a shelf
@@ -1886,18 +1885,14 @@ Reply with ONLY JSON:
 Shopping list: ${JSON.stringify(list)}. Also known: Evian water, Barebells protein bar, Rio Mare tuna.
 "obstacles": EVERYTHING they could bump into or trip over within about 3 steps: people, trolleys, baskets, boxes, chairs, tables, furniture, display stands, doors, walls, steps, bags on the floor. Nearest first, up to 3, with "steps" (1, 2 or 3) and side. Never a product held up to the camera, and never the shelf, table or counter the products are on.
 "type": "danger" if an obstacle is within about one step right in their path; "held" if a product is held up to the camera, in a hand, or fills the middle of the picture (read its brand and name); otherwise "other".
-"nearby": YOUR MAIN JOB. The products you can CLEARLY identify in the picture (on a shelf, table, counter, fridge or in a hand), nearest first, up to 4. Read the brand on the pack when you can (e.g. "Evian still water", "Cadbury Dairy Milk chocolate", "Rio Mare tuna"). For each, "sure": true only if you can read its name or it is unmistakable. NEVER guess a product type from colour or shape alone: if the picture is blurry or dark, or you are not sure, leave it out. An empty list is fine.
+"nearby": YOUR MAIN JOB. Every product, bottle, can, jar, box, packet, bar or fruit you can see anywhere in the picture (on a shelf, table, counter, fridge or in a hand), nearest first, up to 4, even small, partly visible or a little blurry. Read the brand on the pack if you can (e.g. "Evian still water", "Barebells protein bar", "Rio Mare tuna"); otherwise describe it ("a water bottle", "a tin of tuna"). Fill this whenever any product is visible, even if you named it before.
 "scene": only if NO product is visible: people or obstacles around, at most 6 words. Never describe the room type (no "living room", "a room", "bedroom", "kitchen").
 JSON only, short values:
-{"obstacles": [{"name": "", "side": "left|ahead|right", "steps": 1}], "nearby": [{"name": "", "side": "left|ahead|right", "shelf": "top|middle|bottom|null", "price": number or null, "sure": true}], "type": "danger|held|other", "name": "the held product or the obstacle, or null", "size": "as printed or null", "list_item": "shopping-list item the held product matches, or null", "side": "left|ahead|right", "price": number or null, "scene": ""}`, c, { fast: false, max: 768, tokens: 700 }); // the smarter model reads products much better
+{"obstacles": [{"name": "", "side": "left|ahead|right", "steps": 1}], "nearby": [{"name": "", "side": "left|ahead|right", "shelf": "top|middle|bottom|null", "price": number or null}], "type": "danger|held|other", "name": "the held product or the obstacle, or null", "size": "as printed or null", "list_item": "shopping-list item the held product matches, or null", "side": "left|ahead|right", "price": number or null, "scene": ""}`, c, { fast: false, max: 768, tokens: 700 }); // the smarter model reads products much better
         if (!walking || gen !== walkGen) return;
         guideFails = 0;
         const type = String(r.type || "other"), name = ok(r.name) ? String(r.name) : "";
-        const raw = (Array.isArray(r.nearby) ? r.nearby : []).filter(n => n && ok(n.name)).slice(0, 4);
-        const seenBefore = (n) => core(n.name).some(w => prevNear.some(p => core(p).includes(w)));
-        const near = raw.filter(n => n.sure === true || seenBefore(n)); // no guesses: sure, or seen twice in a row
-        if (raw.length > near.length) logEv("Not sure yet: " + raw.filter(n => !near.includes(n)).map(n => n.name).join(", "));
-        prevNear = raw.map(n => n.name);
+        const near = (Array.isArray(r.nearby) ? r.nearby : []).filter(n => n && ok(n.name)).slice(0, 4);
         const obs = (Array.isArray(r.obstacles) ? r.obstacles : []).filter(o => o && ok(o.name)).slice(0, 3);
         logEv("Guide: " + type + (name ? " · " + name : "") + (obs.length ? " · obstacles: " + obs.map(o => o.name + " " + o.steps).join(", ") : "") + (near.length ? " · nearby: " + near.map(n => n.name).join(", ") : "") + (r.scene ? " · scene: " + r.scene : ""));
         $("seeing").hidden = false; $("seeing").textContent = "⚠ Live guide on · " + (name || near.map(n => n.name).join(", ") || r.scene || "looking…");
@@ -1924,13 +1919,13 @@ JSON only, short values:
           if (key !== lastProduct.key || now - lastProduct.t > 20000) {
             lastProduct = { key, t: now }; announced[key] = now;
             const li = findOnList(r.list_item) || findOnList(name);
-            showMatch({ readable: true, product: name, size: r.size, price: r.price, list_match: li ? li.name : null, confidence: "high", auto: true, allergens: r.held_allergens });
+            showMatch({ readable: true, product: name, size: r.size, price: r.price, list_match: li ? li.name : null, confidence: "high", auto: true });
           }
         } else if (near.length) {
           // Products on the shelves: list items first (with a chime), then up to 2 other products not said in the last 40 s
           const fresh = near.filter(n => !(announced[norm(n.name)] > now - 60000));
-          const scored = fresh.map(n => ({ n, li: findOnList(n.name), st: testStoreItem(n.name), alg: allergensOf(n.name, n.allergens) }));
-          const hit = scored.find(x => x.alg.length) || scored.find(x => x.li || x.st); // allergy warnings first
+          const scored = fresh.map(n => ({ n, li: findOnList(n.name), st: testStoreItem(n.name), alg: allergensOf(n.name) }));
+          const hit = scored.find(x => x.alg.length) || scored.find(x => x.li || x.st); // chocolate warning first
           if (hit) {
             const { n, li, st } = hit; const algList = hit.alg;
             const nsd = ["left", "right"].includes(n.side) ? n.side : "ahead", side2 = nsd === "ahead" ? "ahead" : "on your " + nsd;
@@ -1938,9 +1933,8 @@ JSON only, short values:
             const price = st ? st.price : num(n.price);
             const alg = andList(algList);
             const nm = cap(st ? st.name : n.name);
-            const msg = alg ? (li ? `${nm}, ${side2}. On your list, but careful, you're allergic to ${alg}.`
-                                  : `${nm}, ${side2}. Careful, you're allergic to ${alg}.`)
-              : li ? `${nm}, ${side2}${shelf}. On your list.${price != null ? " " + pence(price) + "." : ""}`
+            const msg = alg ? `${nm}, ${side2}. Careful, you're allergic to ${alg}.`
+              : li ? `${nm}, ${side2}${shelf}.${price != null ? " " + pence(price) + "." : ""} On your list. ${nsd === "ahead" ? "Reach straight ahead" : "Reach to your " + nsd}, and hold it up to the camera.`
               : `${nm}, ${side2}${shelf}.${price != null ? " " + pence(price) + "." : ""}`;
             if (speakNow(msg, "★", !!li || !!alg)) { announced[norm(n.name)] = now; logEv("Said: " + msg); try { navigator.vibrate && navigator.vibrate([90, 60, 90]); } catch (_) {} }
           } else if (fresh.length) {
@@ -1958,14 +1952,12 @@ JSON only, short values:
         }
       } catch (e) {
         logEv("Live guide: " + (e && (e.code || e.message)));
-        if (e && (e.code === "invalid_json" || e instanceof SyntaxError)) { $("seeing").hidden = false; $("seeing").textContent = "⚠ Live guide on · last reply unreadable, trying again"; await sleep(200); continue; }
+        if (e && (e.code === "invalid_json" || e instanceof SyntaxError)) { await sleep(200); continue; }
         if (e && e.code === "rate_limited") { guidePace = Math.min(7000, guidePace + 1000); logEv("Claude busy: waiting " + Math.round(e.wait / 1000) + "s, then one look every " + (guidePace / 1000) + "s"); await sleep(e.wait || 5000); continue; }
         if (e && e.code === "upstream_error") { await sleep(2000); continue; }
         if (e && ["bad_key", "no_credit"].includes(e.code)) { visionFailed(e); if (walking && gen === walkGen) startPhoneWalk(true); return; }
-        // weak or no internet: keep trying Claude (the phone AI is too heavy and froze the iPhone)
-        guideFails++;
+        guideFails++; // weak or no internet: keep trying Claude (the phone AI is too heavy and froze the iPhone)
         $("seeing").hidden = false; $("seeing").textContent = "⚠ Live guide on · waiting for internet";
-        if (guideFails === 3) guideTry("Weak internet. Walk carefully.", {}, 1);
         await sleep(Math.min(5000, 1000 * guideFails));
       }
       guidePace = Math.max(2500, guidePace - 100); // speed back up slowly after a busy spell
