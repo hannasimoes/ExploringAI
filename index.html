@@ -320,6 +320,7 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
         <input id="itemInput" type="text" placeholder="milk, eggs, pasta" autocomplete="off">
         <button type="submit" class="primary" style="min-height:58px;font-size:1.05rem">Add</button>
       </form>
+      <p id="listAlert" role="alert" hidden style="background:#fde8e8;color:#7a0b0b;border:2px solid #b3261e;border-radius:12px;padding:12px;font-weight:700;margin:8px 0"></p>
       <button type="button" id="micBtn">🎤 Dictate items</button>
       <p class="mic-note" id="micNote">Tip: you can also use the microphone key on your keyboard.</p>
     </div>
@@ -549,7 +550,7 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
   enforcePhotoRetention();
   setInterval(enforcePhotoRetention, 3600e3);
 
-  let items = load("items", [{ name: "milk", done: false }, { name: "eggs", done: false }, { name: "bananas", done: false }, { name: "carrots", done: false }]);
+  let items = load("items", [{ name: "bread", done: false }, { name: "eggs", done: false }, { name: "bananas", done: false }, { name: "carrots", done: false }]);
   const settings = Object.assign({ voice: "app", size: "1", theme: "system", contrast: "standard", motion: "normal", onboarded: false, testStore: "off" }, load("settings", {}));
   if (settings.testV !== 2) { settings.testStore = "off"; settings.testV = 2; }
   // Classroom test mode: today's prices for products brought in without a price label
@@ -860,7 +861,9 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
     const res = names.map(n => [n, items_add(n)]);
     const added = res.filter(r => r[1] === "added" || r[1] === "back").map(r => r[0]), dup = res.filter(r => r[1] === "dup").map(r => r[0]);
     const blocked = res.filter(r => r[1] === "allergy").map(r => r[0]);
-    const why = blocked.length ? ` Not added: ${andList(blocked)}. You're allergic to ${andList([...new Set(blocked.flatMap(b => allergensOf(b)))])}.` : "";
+    const why = blocked.length ? ` You can't add ${andList(blocked)}, because you're allergic to ${andList([...new Set(blocked.flatMap(b => allergensOf(b)))])}.` : "";
+    const al = document.getElementById("listAlert");
+    if (al) { al.hidden = !blocked.length; al.textContent = blocked.length ? "⚠" + why : ""; }
     if (blocked.length) logEv("Blocked from list (allergy): " + blocked.join(", "));
     return { added, blocked, text: (added.length ? `Added ${added.join(", ")}.` : "") + (dup.length ? ` ${cap(dup.join(", "))} already on your list.` : "") + why };
   }
@@ -2678,6 +2681,10 @@ Reply with ONLY a JSON object: {"say": "what to say aloud", "action": null or {"
 
   // ---------- Start ----------
   applySettings();
+  { // anything already on the list that the shopper is allergic to comes off it
+    const bad = items.filter(i => !i.done && allergensOf(i.name).length);
+    if (bad.length) { items = items.filter(i => !bad.includes(i)); keep("items", items); logEv("Removed from list (allergy): " + bad.map(i => i.name).join(", ")); }
+  }
   renderList(); renderHome(); renderCompare(); renderHistNote(); renderTest();
   go(settings.onboarded ? "home" : "onboarding");
   setTimeout(() => { ensureBotpress(); }, 2500);
