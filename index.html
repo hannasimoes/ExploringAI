@@ -482,7 +482,7 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
       <p class="muted" id="apiNote" style="font-size:.95rem"></p>
     </div>
     <button type="button" id="showOnb">Show introduction again</button>
-    <p class="muted" style="font-size:.9rem;text-align:center">GuideCart version 2026-11-28 (update 30)</p>
+    <p class="muted" style="font-size:.9rem;text-align:center">GuideCart version 2026-11-28 (update 31)</p>
   </section>
 </div>
 
@@ -1364,7 +1364,7 @@ Reply with ONLY JSON:
     try { await video.play(); } catch (_) { await new Promise(r => setTimeout(r, 300)); await video.play().catch(() => {}); }
     setChip(); $("camBtn").textContent = "■ Stop camera";
     $("aimBtn").hidden = false;
-    status("ok", (viaGlasses ? "Glasses connected." : "Camera on.") + (mode === "find" ? " I'll warn you about anything close and name the products I see." : mode === "read" ? " Hold the text in front of the camera. I'll read it when it's clear." : " Point at price label " + (nextLabel() || "A") + ", then tap Read price label."));
+    status("ok", (viaGlasses ? "Glasses connected." : "Camera on.") + (mode === "find" ? " I'll warn you about anything close and name the products I see." : mode === "read" ? " Hold the text in front of the camera. I'll read it when it's clear." : " Point at price label " + (nextLabel() || "A") + ". I'll read it as soon as it's clear."));
     if (!afterCamera) setTimeout(() => modeCamera(), 300);
     return true;
   }
@@ -1963,7 +1963,13 @@ JSON only, short values:
     runCheck(c);
   });
   let previewUrl = null;
+  function smallJpegURL(canvas, max) {
+    const k = Math.min(1, max / Math.max(canvas.width, canvas.height)), c = document.createElement("canvas");
+    c.width = Math.round(canvas.width * k); c.height = Math.round(canvas.height * k);
+    c.getContext("2d").drawImage(canvas, 0, 0, c.width, c.height); return c.toDataURL("image/jpeg", 0.7);
+  }
   function clearPhoto() {
+    if ((labels.A && labels.A.img) || (labels.B && labels.B.img)) { ["A", "B"].forEach(k => { if (labels[k]) labels[k].img = null; }); renderCompare(); } // label photos live only while you're on Shop
     if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch (_) {} previewUrl = null; }
     preview.removeAttribute("src"); preview.hidden = true;
     if (!stream) $("camHint").hidden = false;
@@ -2106,7 +2112,7 @@ JSON only, short values:
   function modeCamera() {
     if (!stream) return;
     if (mode === "find") { readWatchGen++; if (!walking) startWalk(); }
-    else { if (walking) stopWalk(true); if (mode === "read") startReadWatch(); else readWatchGen++; }
+    else { if (walking) stopWalk(true); if (mode === "read") startReadWatch(); else startLabelWatch(); }
   }
   let readWatchGen = 0, lastReadAt = 0;
   async function startReadWatch() {
@@ -2126,6 +2132,29 @@ JSON only, short values:
         if (r.ready) { lastReadAt = Date.now(); logEv("Read text: text ready, reading"); await runCheck(); lastReadAt = Date.now(); }
         else if (ok(r.hint) && Date.now() - lastHint > 6000 && !(window.speechSynthesis && speechSynthesis.speaking)) { lastHint = Date.now(); say(cap(String(r.hint).replace(/\.$/, "")) + "."); }
       } catch (e) { logEv("Read text watch: " + (e && (e.code || e.message))); await sleep(2000); }
+    }
+  }
+  async function startLabelWatch() {
+    const gen = ++readWatchGen; let lastHint = 0, lastAt = 0;
+    if (!(apiKey && !apiDown) && !claudeVision) return; // without Claude: tap Read price label
+    logEv("Compare: waiting for a price label");
+    while (gen === readWatchGen && stream && mode === "compare") {
+      await sleep(1800);
+      if (gen !== readWatchGen || !stream || mode !== "compare") return;
+      const slot = nextLabel();
+      if (!slot || busy || talking || document.hidden || !video.videoWidth || Date.now() - lastAt < 6000) continue;
+      try {
+        const vw = video.videoWidth, vh = video.videoHeight, sc = Math.min(1, 640 / Math.max(vw, vh));
+        const c = document.createElement("canvas"); c.width = Math.round(vw * sc); c.height = Math.round(vh * sc);
+        c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
+        const other = slot === "B" && labels.A ? labels.A.product : "";
+        const r = await apiVision(`A blind person is pointing the phone camera at a shelf price label or a product with a price on it. Is there a price clearly readable in the middle of the picture? JSON: {"ready": true or false, "product": "2 to 4 word product name on the label, or null", "hint": "if not ready, at most 6 words: move closer, move back, hold still, or null"}`, c, { fast: true, tokens: 80 });
+        if (gen !== readWatchGen || mode !== "compare" || nextLabel() !== slot) continue;
+        if (r.ready && other && ok(r.product) && norm(r.product) === norm(other)) {
+          if (Date.now() - lastHint > 7000) { lastHint = Date.now(); say("That's label A again. Point at the second price label."); }
+        } else if (r.ready) { lastAt = Date.now(); logEv("Compare: label " + slot + " ready, reading"); await runCheck(); lastAt = Date.now(); }
+        else if (ok(r.hint) && Date.now() - lastHint > 7000 && !(window.speechSynthesis && speechSynthesis.speaking)) { lastHint = Date.now(); say(cap(String(r.hint).replace(/\.$/, "")) + "."); }
+      } catch (e) { logEv("Compare watch: " + (e && (e.code || e.message))); await sleep(e && e.wait ? e.wait : 2000); }
     }
   }
   function setMode(m, quiet) {
@@ -2158,14 +2187,14 @@ JSON only, short values:
     if (busy) return;
     const c = canvas || (stream && video.videoWidth ? grab() : null);
     if (!c) { $("photoInput").click(); return; }
-    const q = isSample || mode === "read" ? null : imageQuality(c);
+    const q = isSample || mode === "read" || hasVision() ? null : imageQuality(c);
     if (q) { status("warn", q, { retry: () => runCheck() }); return; }
     setBusy(true);
     status("busy", "Checking.");
     try {
       if (mode === "find") showMatch(await identify(c));
       else if (mode === "read") showReading(await readText(c));
-      else storeLabel(await readLabel(c));
+      else storeLabel(await readLabel(c), c);
     } catch (e) {
       status("error", errorFor(e), { retry: () => runCheck(c) });
     } finally { setBusy(false); }
@@ -2278,7 +2307,7 @@ JSON only, short values:
   // ---------- Compare mode (M07) ----------
   let labels = { A: null, B: null };
   const nextLabel = () => !labels.A ? "A" : !labels.B ? "B" : null;
-  function storeLabel(r) {
+  function storeLabel(r, canvas) {
     lastScan = { type: "price label", at: Date.now(), result: r };
     const slot = nextLabel() || "B";
     if (!r || !r.readable) {
@@ -2286,7 +2315,8 @@ JSON only, short values:
       status("warn", `Label ${slot}: ${seen}${r && r.guidance && r.guidance !== "null" ? r.guidance : SHELF_TIP}`, { retry: () => runCheck() });
       return;
     }
-    labels[slot] = { product: r.product || "", price: num(r.price), quantity: num(r.quantity), unit: UNIT[String(r.unit || "").toLowerCase()] ? String(r.unit).toLowerCase() : "", confirmed: false };
+    let img = null; try { if (canvas) img = smallJpegURL(canvas, 360); } catch (_) {}
+    labels[slot] = { product: r.product || "", price: num(r.price), quantity: num(r.quantity), unit: UNIT[String(r.unit || "").toLowerCase()] ? String(r.unit).toLowerCase() : "", confirmed: false, img };
     renderCompare();
     const L = labels[slot];
     const what = `${L.price != null ? money(L.price) : "No price"}, ${L.quantity != null && L.unit ? L.quantity + " " + ({ l: "litres", ml: "ml", kg: "kilos", g: "grams", each: "items" }[L.unit] || L.unit) : "no size"}`;
@@ -2299,6 +2329,7 @@ JSON only, short values:
       const card = $("card" + s), L = labels[s]; card.innerHTML = ""; card.classList.remove("best");
       const h = document.createElement("h2"); h.textContent = "Label " + s; card.append(h);
       if (!L) { const p = document.createElement("p"); p.className = "muted"; p.textContent = nextLabel() === s ? "Next: point at this label and tap Read price label." : "Waiting."; card.append(p); return; }
+      if (L.img) { const im = document.createElement("img"); im.src = L.img; im.alt = "Photo of label " + s; im.style.cssText = "width:100%;max-height:160px;object-fit:contain;border-radius:12px;background:#000;margin:4px 0"; card.append(im); }
       const name = document.createElement("p"); name.style.fontWeight = "700"; name.textContent = L.product || "Product"; card.append(name);
       const f = document.createElement("div"); f.className = "fields";
       f.append(field(`Price (£)`, "number", L.price, v => L.price = num(v), "0.01"),
@@ -2308,7 +2339,7 @@ JSON only, short values:
       const row = document.createElement("div"); row.className = "row2";
       const ok = document.createElement("button"); ok.type = "button"; ok.className = L.confirmed ? "" : "primary"; ok.style.minHeight = "56px"; ok.style.fontSize = "1rem";
       ok.textContent = L.confirmed ? "✓ Confirmed" : "Confirm values";
-      ok.onclick = () => { L.confirmed = true; renderCompare(true); if (!(labels.A && labels.B && labels.A.confirmed && labels.B.confirmed)) say(`Label ${s} confirmed. ` + (!labels.A || !labels.B ? `Now read label ${nextLabel()}: ${stream ? "point at it and tap Read price label" : "tap Sample photo or Read price label"}.` : `Now confirm label ${s === "A" ? "B" : "A"}.`)); };
+      ok.onclick = () => { L.confirmed = true; renderCompare(true); if (!(labels.A && labels.B && labels.A.confirmed && labels.B.confirmed)) say(`Label ${s} confirmed. ` + (!labels.A || !labels.B ? `Now read label ${nextLabel()}: ${stream ? "point the camera at it" : "tap Sample photo or Read price label"}.` : `Now confirm label ${s === "A" ? "B" : "A"}.`)); };
       const re = document.createElement("button"); re.type = "button"; re.style.minHeight = "56px"; re.style.fontSize = "1rem"; re.textContent = "↻ Read again";
       re.onclick = () => { labels[s] = null; if (s === "A" && labels.B) { labels.A = labels.B; labels.B = null; } renderCompare(); status("info", `Point at label ${nextLabel()}.`); };
       row.append(ok, re); card.append(row);
