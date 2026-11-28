@@ -482,7 +482,7 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
       <p class="muted" id="apiNote" style="font-size:.95rem"></p>
     </div>
     <button type="button" id="showOnb">Show introduction again</button>
-    <p class="muted" style="font-size:.9rem;text-align:center">GuideCart version 2026-11-28 (update 29)</p>
+    <p class="muted" style="font-size:.9rem;text-align:center">GuideCart version 2026-11-28 (update 30)</p>
   </section>
 </div>
 
@@ -1158,11 +1158,11 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
   // Owner-facing only: the shopper never hears about keys or credit
   function visionFailed(e) {
     if (claudeVision || !apiKey) return;
-    if (!e || !["bad_key", "no_credit", "upstream_error", "network"].includes(e.code)) return; // one-off odd reply: just use the phone for this check
+    if (!e || !["bad_key", "no_credit"].includes(e.code)) return; // busy, slow or odd replies never switch Claude off
     apiDown = true;
     apiProblem = e && e.code === "no_credit" ? "the account has no credit" : e && e.code === "bad_key" ? "the key was refused" : "Claude didn't respond";
     try { apiStatus(); } catch (_) {}
-    setTimeout(() => { apiDown = false; try { apiStatus(); } catch (_) {} }, 5 * 60e3); // try Claude again in 5 minutes
+    setTimeout(() => { apiDown = false; try { apiStatus(); } catch (_) {} }, 60e3); // try Claude again in a minute
   }
   function smallJpeg(canvas, max) {
     const s = Math.min(1, max / Math.max(canvas.width, canvas.height)), c = document.createElement("canvas");
@@ -1198,7 +1198,10 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
       lastApiError = `${res.status}: ${msg}`;
       if (res.status === 404 || (res.status === 400 && /model/i.test(msg))) continue; // try the next model
       if (res.status === 401 || res.status === 403) throw { code: "bad_key" };
-      if (res.status === 429) throw { code: "rate_limited" };
+      if (res.status === 429 || res.status === 529 || res.status === 503) {
+        const ra = +res.headers.get("retry-after");
+        throw { code: "rate_limited", wait: (ra > 0 && ra < 60 ? ra : res.status === 429 ? 8 : 3) * 1000 };
+      }
       if (/credit|billing|balance/i.test(msg)) throw { code: "no_credit" };
       throw { code: "upstream_error" };
     }
@@ -1698,7 +1701,7 @@ Reply with ONLY JSON:
   let walkGen = 0;
   async function walkLoop(gen) {
     while (walking && gen === walkGen) {
-      if (apiKey && !apiDown && !claudeVision) { logEv("Claude available again: switching the live guide to Claude"); walkClaude = true; claudeWalkLoop(++walkGen); setChip(); return; }
+      if (apiKey && !apiDown && !claudeVision && Date.now() > phoneUntil) { logEv("Claude available again: switching the live guide to Claude"); walkClaude = true; claudeWalkLoop(++walkGen); setChip(); return; }
       await walkStep();
       await sleep(450);
       await nextFrame();
@@ -1797,6 +1800,7 @@ Reply with ONLY JSON:
   }
   // The live guide with Claude: one small photo about every 2 seconds. Claude says what is close,
   // what is around, and names a product held up to the camera. Nothing runs on the phone itself.
+  let phoneUntil = 0, guidePace = 2800; // ms between looks: stays under a new account's per-minute limit
   let lastProduct = { key: "", t: 0 }, guideFails = 0, lastListSeen = { key: "", t: 0 }, announced = {};
   function findOnList(text) {
     if (!ok(text)) return null;
@@ -1823,7 +1827,7 @@ Shopping list: ${JSON.stringify(list)}. Also known: Evian water, Barebells prote
 "nearby": YOUR MAIN JOB. Every product, bottle, can, jar, box, packet, bar or fruit you can see anywhere in the picture (on a shelf, table, counter, fridge or in a hand), nearest first, up to 4, even small, partly visible or a little blurry. Read the brand on the pack if you can (e.g. "Evian still water", "Barebells protein bar", "Rio Mare tuna"); otherwise describe it ("a water bottle", "a tin of tuna"). Fill this whenever any product is visible, even if you named it before.
 "scene": only if NO product is visible: people or obstacles around, at most 6 words. Never describe the room type (no "living room", "a room", "bedroom", "kitchen").
 JSON only, short values:
-{"obstacles": [{"name": "", "side": "left|ahead|right", "steps": 1}], "nearby": [{"name": "", "side": "left|ahead|right", "shelf": "top|middle|bottom|null", "price": number or null}], "type": "danger|held|other", "name": "the held product or the obstacle, or null", "size": "as printed or null", "list_item": "shopping-list item the held product matches, or null", "side": "left|ahead|right", "price": number or null, "scene": ""}`, c, { fast: false, max: 1024, tokens: 500 }); // the smarter model reads products much better
+{"obstacles": [{"name": "", "side": "left|ahead|right", "steps": 1}], "nearby": [{"name": "", "side": "left|ahead|right", "shelf": "top|middle|bottom|null", "price": number or null}], "type": "danger|held|other", "name": "the held product or the obstacle, or null", "size": "as printed or null", "list_item": "shopping-list item the held product matches, or null", "side": "left|ahead|right", "price": number or null, "scene": ""}`, c, { fast: false, max: 768, tokens: 500 }); // the smarter model reads products much better
         if (!walking || gen !== walkGen) return;
         guideFails = 0;
         const type = String(r.type || "other"), name = ok(r.name) ? String(r.name) : "";
@@ -1887,11 +1891,14 @@ JSON only, short values:
       } catch (e) {
         logEv("Live guide: " + (e && (e.code || e.message)));
         if (e && (e.code === "invalid_json" || e instanceof SyntaxError)) { await sleep(200); continue; }
+        if (e && e.code === "rate_limited") { guidePace = Math.min(7000, guidePace + 1000); logEv("Claude busy: waiting " + Math.round(e.wait / 1000) + "s, then one look every " + (guidePace / 1000) + "s"); await sleep(e.wait || 5000); continue; }
+        if (e && e.code === "upstream_error") { await sleep(2000); continue; }
         if (e && ["bad_key", "no_credit"].includes(e.code)) { visionFailed(e); if (walking && gen === walkGen) startPhoneWalk(true); return; }
-        if (++guideFails >= 4) { visionFailed({ code: "network" }); if (walking && gen === walkGen) startPhoneWalk(true); return; }
+        if (++guideFails >= 6) { logEv("No connection to Claude: using the phone AI for 30 s"); phoneUntil = Date.now() + 30000; if (walking && gen === walkGen) startPhoneWalk(true); return; }
         await sleep(1000);
       }
-      await sleep(Math.max(300, 2000 - (Date.now() - t0)));
+      guidePace = Math.max(2500, guidePace - 100); // speed back up slowly after a busy spell
+      await sleep(Math.max(300, guidePace - (Date.now() - t0)));
     }
   }
   let walkClaude = false;
