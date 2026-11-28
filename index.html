@@ -343,8 +343,8 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
         <li><span class="name">Barebells cookies &amp; cream protein bar, 55g · £2.50 (contains milk)</span></li>
         <li><span class="name">Rio Mare tuna in olive oil, 160g · £2.30</span></li>
       </ul>
-      <p class="muted" style="font-size:.95rem">Start test shopping makes these 3 your whole list and turns the camera on. Walk along the shelves: GuideCart says where each one is ("Evian water, on your right, middle shelf"). Hold it up to the camera and it goes in your basket, with its price.</p>
-      <p style="font-weight:700">⚠ Demo shopper: allergic to milk.</p>
+      <p class="muted" style="font-size:.95rem">Start test shopping makes Evian and Rio Mare your whole list (the Barebells bar contains milk, so GuideCart won't put it on the list, and warns you when it sees it) and turns the camera on. Walk along the shelves: GuideCart says where each one is ("Evian water, on your right, middle shelf"). Hold it up to the camera and it goes in your basket, with its price.</p>
+      <p style="font-weight:700">⚠ Demo shopper: allergic to milk, alcohol and chocolate.</p>
       <p class="muted" id="testState" style="font-size:.95rem;font-weight:700"></p>
     </div>
     <button type="button" class="primary" id="testStart">▶ Start test shopping</button>
@@ -482,7 +482,7 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
       <p class="muted" id="apiNote" style="font-size:.95rem"></p>
     </div>
     <button type="button" id="showOnb">Show introduction again</button>
-    <p class="muted" style="font-size:.9rem;text-align:center">GuideCart version 2026-11-28 (update 32)</p>
+    <p class="muted" style="font-size:.9rem;text-align:center">GuideCart version 2026-11-28 (update 33)</p>
   </section>
 </div>
 
@@ -559,7 +559,22 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
     { name: "Rio Mare tuna", size: "160g", price: 2.30, keys: ["rio mare", "riomare", "tuna"] },
   ];
   // Demo shopper profile: allergic to milk (shown on the Test screen)
-  const ALLERGIES = ["milk"];
+  const ALLERGIES = ["milk", "alcohol", "chocolate"];
+  // Words on a pack that mean it contains one of the shopper's allergies
+  const ALLERGY_WORDS = {
+    chocolate: /\b(chocolate|choc|cocoa|cacao|nutella|kit ?kat|dairy milk|galaxy|twix|snickers|mars bar|bounty|maltesers|m&m|ferrero|lindt|toblerone|brownie|mocha|oreo)\b/i,
+    alcohol: /\b(alcohol|wine|beer|lager|ale|cider|prosecco|champagne|cava|vodka|gin|whisky|whiskey|rum|tequila|brandy|liqueur|baileys|spirits?|sake|port|sherry)\b/i,
+    milk: /\b(milk|dairy|cheese|butter|yogh?urt|cream|whey|lactose)\b/i,
+  };
+  // Which of the shopper's allergies this product has: from the test product, its name, and what Claude read on the pack
+  function allergensOf(text, fromClaude) {
+    const st = testStoreItem(text), out = new Set((st && st.allergens) || []);
+    ALLERGIES.forEach(a => { if (ALLERGY_WORDS[a] && ALLERGY_WORDS[a].test(String(text || ""))) out.add(a); });
+    (Array.isArray(fromClaude) ? fromClaude : []).forEach(a => { a = String(a).toLowerCase(); if (ALLERGIES.includes(a)) out.add(a); });
+    if (/\b(non[- ]?alcoholic|alcohol[- ]free|0\.0%?)\b/i.test(String(text || ""))) out.delete("alcohol");
+    return ALLERGIES.filter(a => out.has(a));
+  }
+  const andList = (xs) => xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1];
   function testStoreItem(text) {
     if (!text) return null; // the 3 test products always have a price, test shopping on or off
     const n = String(text).toLowerCase();
@@ -778,9 +793,9 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
     const was = settings.testStore === "on";
     settings.testStore = "on"; applySettings();
     // MVP test: the list is just the 3 test products
-    items = ["evian water 500ml", "barebells protein bar", "rio mare tuna"].map(n => ({ name: n, done: false })); saveItems();
+    items = ["evian water 500ml", "rio mare tuna"].map(n => ({ name: n, done: false })); saveItems(); // Barebells has milk: it can't be on the list
     renderTest(); go("shop"); setMode("find", true);
-    say("Test shopping on. Your list: Evian water, Barebells protein bar and Rio Mare tuna.");
+    say("Test shopping on. Your list: Evian water and Rio Mare tuna.");
     if (!stream) askCamera(null);
   };
   const endTest = () => { settings.testStore = "off"; applySettings(); renderTest(); say("Test shopping off."); };
@@ -835,6 +850,7 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
   // Returns "added", "back" (was ticked, now back on the list) or "dup" (already on the list)
   const items_add = (name) => {
     const n = String(name).trim().toLowerCase(); if (!n) return "dup";
+    if (allergensOf(n).length) return "allergy"; // the shopper is allergic: it can't go on the list
     const same = items.find(i => norm(i.name) === norm(n));
     if (same && !same.done) return "dup";
     if (same) { same.done = false; return "back"; }
@@ -842,8 +858,11 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
   };
   function addedPhrase(names) {
     const res = names.map(n => [n, items_add(n)]);
-    const added = res.filter(r => r[1] !== "dup").map(r => r[0]), dup = res.filter(r => r[1] === "dup").map(r => r[0]);
-    return { added, text: (added.length ? `Added ${added.join(", ")}.` : "") + (dup.length ? ` ${cap(dup.join(", "))} already on your list.` : "") };
+    const added = res.filter(r => r[1] === "added" || r[1] === "back").map(r => r[0]), dup = res.filter(r => r[1] === "dup").map(r => r[0]);
+    const blocked = res.filter(r => r[1] === "allergy").map(r => r[0]);
+    const why = blocked.length ? ` Not added: ${andList(blocked)}. You're allergic to ${andList([...new Set(blocked.flatMap(b => allergensOf(b)))])}.` : "";
+    if (blocked.length) logEv("Blocked from list (allergy): " + blocked.join(", "));
+    return { added, blocked, text: (added.length ? `Added ${added.join(", ")}.` : "") + (dup.length ? ` ${cap(dup.join(", "))} already on your list.` : "") + why };
   }
   function saveItems() { keep("items", items); renderList(); renderHome(); }
   function addItems(text) {
@@ -920,7 +939,7 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
       if (list.length >= 2) {
         const gaps = []; for (let i = 0; i < list.length - 1; i++) gaps.push((list[i].date - list[i + 1].date) / DAY);
         const every = Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length);
-        if (!listed && every >= 3 && days >= every - 1) tips.push({ ic: "🔁", text: `You usually buy ${name} every ${every === 7 ? "week" : every + " days"}. Last time was ${ago(days)}.`, act: "Add to list", run: () => { const r = addedPhrase([name]); saveItems(); say(r.text.trim()); } });
+        if (!listed && every >= 3 && days >= every - 1 && !allergensOf(name).length) tips.push({ ic: "🔁", text: `You usually buy ${name} every ${every === 7 ? "week" : every + " days"}. Last time was ${ago(days)}.`, act: "Add to list", run: () => { const r = addedPhrase([name]); saveItems(); say(r.text.trim()); } });
       }
       if (priced.length >= 2 && Math.abs(priced[0].price - priced[1].price) >= 0.05) {
         const diff = priced[0].price - priced[1].price;
@@ -1805,7 +1824,7 @@ Reply with ONLY JSON:
     guideQueue.push({ msg, opts, prio, t: Date.now(), after });
     guideQueue.sort((a, b) => b.prio - a.prio || a.t - b.t); guideQueue = guideQueue.slice(0, 4);
     if (!guideTicker) guideTicker = setInterval(() => {
-      guideQueue = guideQueue.filter(q => Date.now() - q.t < (q.prio >= 2 ? 9000 : 5000)); // old news is dropped
+      guideQueue = guideQueue.filter(q => Date.now() - q.t < (q.prio >= 2 ? 14000 : 5000)); // old news is dropped
       if (!walking || !guideQueue.length) { guideQueue = []; clearInterval(guideTicker); guideTicker = 0; return; }
       const q = guideQueue[0]; if (guideVoice(q.msg, q.opts)) { guideQueue.shift(); if (q.after) q.after(); }
     }, 350);
@@ -1854,10 +1873,10 @@ Reply with ONLY JSON:
 Shopping list: ${JSON.stringify(list)}. Also known: Evian water, Barebells protein bar, Rio Mare tuna.
 "obstacles": EVERYTHING they could bump into or trip over within about 3 steps: people, trolleys, baskets, boxes, chairs, tables, furniture, display stands, doors, walls, steps, bags on the floor. Nearest first, up to 3, with "steps" (1, 2 or 3) and side. Never a product held up to the camera, and never the shelf, table or counter the products are on.
 "type": "danger" if an obstacle is within about one step right in their path; "held" if a product is held up to the camera, in a hand, or fills the middle of the picture (read its brand and name); otherwise "other".
-"nearby": YOUR MAIN JOB. Every product, bottle, can, jar, box, packet, bar or fruit you can see anywhere in the picture (on a shelf, table, counter, fridge or in a hand), nearest first, up to 4, even small, partly visible or a little blurry. Read the brand on the pack if you can (e.g. "Evian still water", "Barebells protein bar", "Rio Mare tuna"); otherwise describe it ("a water bottle", "a tin of tuna"). Fill this whenever any product is visible, even if you named it before.
+"nearby": YOUR MAIN JOB. Every product, bottle, can, jar, box, packet, bar or fruit you can see anywhere in the picture (on a shelf, table, counter, fridge or in a hand), nearest first, up to 4, even small, partly visible or a little blurry. Read the brand on the pack if you can (e.g. "Evian still water", "Barebells protein bar", "Rio Mare tuna"); otherwise describe it ("a water bottle", "a tin of tuna"). Fill this whenever any product is visible, even if you named it before. For each, "allergens": which of ${JSON.stringify(ALLERGIES)} it clearly contains (e.g. a chocolate bar: ["chocolate", "milk"]; wine or beer: ["alcohol"]), else [].
 "scene": only if NO product is visible: people or obstacles around, at most 6 words. Never describe the room type (no "living room", "a room", "bedroom", "kitchen").
 JSON only, short values:
-{"obstacles": [{"name": "", "side": "left|ahead|right", "steps": 1}], "nearby": [{"name": "", "side": "left|ahead|right", "shelf": "top|middle|bottom|null", "price": number or null}], "type": "danger|held|other", "name": "the held product or the obstacle, or null", "size": "as printed or null", "list_item": "shopping-list item the held product matches, or null", "side": "left|ahead|right", "price": number or null, "scene": ""}`, c, { fast: false, max: 768, tokens: 500 }); // the smarter model reads products much better
+{"obstacles": [{"name": "", "side": "left|ahead|right", "steps": 1}], "nearby": [{"name": "", "side": "left|ahead|right", "shelf": "top|middle|bottom|null", "price": number or null, "allergens": []}], "type": "danger|held|other", "held_allergens": [], "name": "the held product or the obstacle, or null", "size": "as printed or null", "list_item": "shopping-list item the held product matches, or null", "side": "left|ahead|right", "price": number or null, "scene": ""}`, c, { fast: false, max: 768, tokens: 500 }); // the smarter model reads products much better
         if (!walking || gen !== walkGen) return;
         guideFails = 0;
         const type = String(r.type || "other"), name = ok(r.name) ? String(r.name) : "";
@@ -1888,21 +1907,23 @@ JSON only, short values:
           if (key !== lastProduct.key || now - lastProduct.t > 20000) {
             lastProduct = { key, t: now }; announced[key] = now;
             const li = findOnList(r.list_item) || findOnList(name);
-            showMatch({ readable: true, product: name, size: r.size, price: r.price, list_match: li ? li.name : null, confidence: "high", auto: true });
+            showMatch({ readable: true, product: name, size: r.size, price: r.price, list_match: li ? li.name : null, confidence: "high", auto: true, allergens: r.held_allergens });
           }
         } else if (near.length) {
           // Products on the shelves: list items first (with a chime), then up to 2 other products not said in the last 40 s
           const fresh = near.filter(n => !(announced[norm(n.name)] > now - 60000));
-          const hit = fresh.map(n => ({ n, li: findOnList(n.name), st: testStoreItem(n.name) })).find(x => x.li || x.st);
+          const scored = fresh.map(n => ({ n, li: findOnList(n.name), st: testStoreItem(n.name), alg: allergensOf(n.name, n.allergens) }));
+          const hit = scored.find(x => x.alg.length) || scored.find(x => x.li || x.st); // allergy warnings first
           if (hit) {
-            const { n, li, st } = hit;
+            const { n, li, st } = hit; const algList = hit.alg;
             const nsd = ["left", "right"].includes(n.side) ? n.side : "ahead", side2 = nsd === "ahead" ? "ahead" : "on your " + nsd;
             const shelf = ["top", "middle", "bottom"].includes(n.shelf) ? `, ${n.shelf} shelf` : "";
             const price = st ? st.price : num(n.price);
-            const alg = st && (st.allergens || []).filter(x => ALLERGIES.includes(x)).join(" and ");
+            const alg = andList(algList);
             const nm = cap(st ? st.name : n.name);
-            const msg = alg ? `${nm}, ${side2}${shelf}. ${li ? "It's on your list, but it" : "It"} contains ${alg}. You're allergic to ${alg}. Look for another option.`
-              : li ? `${nm}, ${side2}${shelf}.${price != null ? " " + pence(price) + "." : ""} On your list. ${nsd === "ahead" ? "Reach straight ahead" : "Reach to your " + nsd}, and hold it up to the camera.`
+            const msg = alg ? (li ? `${nm}, ${side2}. On your list, but careful, you're allergic to ${alg}.`
+                                  : `${nm}, ${side2}. Careful, you're allergic to ${alg}.`)
+              : li ? `${nm}, ${side2}${shelf}. On your list.${price != null ? " " + pence(price) + "." : ""}`
               : `${nm}, ${side2}${shelf}.${price != null ? " " + pence(price) + "." : ""}`;
             if (speakNow(msg, "★", !!li || !!alg)) { announced[norm(n.name)] = now; logEv("Said: " + msg); try { navigator.vibrate && navigator.vibrate([90, 60, 90]); } catch (_) {} }
           } else if (fresh.length) {
@@ -2275,11 +2296,11 @@ JSON only, short values:
     if (r.confidence === "low" && r.guidance && r.guidance !== "null") spoken += " " + r.guidance;
     const storeItem = testStoreItem([r.product, r.brand].filter(ok).join(" "));
     const priceNow = storeItem ? storeItem.price : num(r.price); // test products: always the test price
-    const allergy = storeItem && (storeItem.allergens || []).filter(a => ALLERGIES.includes(a));
+    const allergy = allergensOf([r.product, r.brand].filter(ok).join(" "), r.allergens);
     if (allergy && allergy.length) {
-      const what = allergy.join(" and ");
-      const nm = storeItem.name.split(" ").slice(-2).join(" ");
-      const said = `${cap(nm)}. ${match ? "It's on your list, but it" : "It"} contains ${what}. You're allergic to ${what}. Look for another option.`;
+      const what = andList(allergy);
+      const nm = storeItem ? storeItem.name.split(" ").slice(-2).join(" ") : (r.product || "This product");
+      const said = `${cap(nm)}. Careful, you're allergic to ${what}. Look for another option.`;
       const card2 = document.createElement("div"); card2.className = "result";
       card2.innerHTML = `<span class="conf low"><span aria-hidden="true">⚠</span> Allergy</span><div class="what"></div><p class="muted why"></p>`;
       card2.querySelector(".what").textContent = cap(desc);
@@ -2287,7 +2308,7 @@ JSON only, short values:
       const okB = document.createElement("button"); okB.type = "button"; okB.className = "primary"; okB.textContent = "OK, I'll look for another";
       okB.onclick = () => { box.innerHTML = ""; status("info", "OK."); };
       card2.append(okB); box.append(card2);
-      logEv("Allergy warning: " + storeItem.name);
+      logEv("Allergy warning: " + desc + " (" + what + ")");
       status("error", said);
       try { navigator.vibrate && navigator.vibrate([200, 80, 200]); } catch (_) {}
       return;
@@ -2579,7 +2600,7 @@ You can see the person's shopping list, purchase history and the last thing they
 If the person asks to add something they bought in the last 8 days (see recent_purchases), first ask "Are you sure? You bought it last week" (use the real number of days), and add it only if they say yes. If they ask when they last bought something, answer from recent_purchases with the day and price.
 You can change the shopping list, but ONLY after the person has clearly agreed. First ask ("Remove bread from your list?"); only when they say yes in their next message, return the action.
 The app layout: bottom bar from left to right: Home, My list, Shop, Test, Settings. Start shopping turns the camera on; while it is on, GuideCart warns about things close ahead, says what is around and names products held up to it. Shop has three modes at the top: Find product, Compare prices, Read text; then the camera, the big Check button, Start camera, Take photo and Sample photo. Test (Part 2) is test shopping with Evian water, a Barebells bar and Rio Mare tuna, whose prices GuideCart knows.
-The person's allergies are in APP DATA (allergies). If they ask about a product that contains one (the Barebells protein bar contains milk), warn them: "It contains milk. You're allergic to milk. Look for another option."
+The person's allergies are in APP DATA (allergies). Never add a product with one of these allergies to their list: say "You're allergic to milk, so I haven't added it." If they ask about a product that contains one (e.g. the Barebells protein bar contains milk; chocolate, wine and beer too), warn them: "It contains milk. You're allergic to milk. Look for another option."
 Safety: never invent product details; if you don't know, say so and suggest Check product, reading the label or asking staff. Never say a product is safe for an allergy; always add "Please double-check the label or ask staff." Say when you're not sure. You can't guide people around the shop or warn about obstacles yourself; the camera can warn about things close ahead, but they should still use their cane, guide dog or ask staff. Never talk about API keys, credit, servers or errors.
 Reply with ONLY a JSON object: {"say": "what to say aloud", "action": null or {"type": "add_items" | "remove_items" | "mark_bought", "items": ["item names"]}}`;
   const agentTurns = [];
