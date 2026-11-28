@@ -483,7 +483,7 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
       <p class="muted" id="apiNote" style="font-size:.95rem"></p>
     </div>
     <button type="button" id="showOnb">Show introduction again</button>
-    <p class="muted" style="font-size:.9rem;text-align:center">GuideCart version 2026-11-28 (update 33)</p>
+    <p class="muted" style="font-size:.9rem;text-align:center">GuideCart version 2026-11-28 (update 34)</p>
   </section>
 </div>
 
@@ -1208,8 +1208,20 @@ nav.tabs button[aria-current="page"] { background: var(--soft); color: var(--pri
   }
   function parseJSON(text) {
     const s = String(text || ""), a = s.indexOf("{"), b = s.lastIndexOf("}");
-    if (a < 0 || b < a) throw { code: "invalid_json" };
-    return JSON.parse(s.slice(a, b + 1));
+    if (a < 0) throw { code: "invalid_json" };
+    if (b > a) { try { return JSON.parse(s.slice(a, b + 1)); } catch (_) {} }
+    // A reply cut off at the length limit: keep everything up to the last complete value and close it
+    const body = s.slice(a);
+    const closers = (str) => { const st = []; let q = false, esc = false;
+      for (const ch of str) { if (q) { if (esc) esc = false; else if (ch === "\\") esc = true; else if (ch === '"') q = false; continue; }
+        if (ch === '"') q = true; else if (ch === "{") st.push("}"); else if (ch === "[") st.push("]"); else if (ch === "}" || ch === "]") st.pop(); }
+      return q ? null : st.reverse().join(""); };
+    for (let i = body.length, tries = 0; i > 1 && tries < 60; i--) {
+      const ch = body[i - 1]; if (!(ch === "}" || ch === "]" || ch === '"' || /[0-9el]/.test(ch))) continue;
+      tries++; const pre = body.slice(0, i).replace(/,\s*$/, ""), c = closers(pre); if (c == null) continue;
+      try { const r = JSON.parse(pre + c); logEv("Claude reply was cut off: used the part that arrived"); return r; } catch (_) {}
+    }
+    throw { code: "invalid_json" };
   }
   // Try the newest models first and remember the first one this key can use
   const MODELS = { fast: ["claude-haiku-5-5", "claude-haiku-4-5", "claude-3-5-haiku-latest"], smart: ["claude-sonnet-5-5", "claude-sonnet-4-5", "claude-3-5-sonnet-latest"] };
@@ -1864,7 +1876,8 @@ Reply with ONLY JSON:
     guideQuietUntil = 0;
     $("seeing").hidden = false; $("seeing").textContent = "⚠ Live guide on · looking…";
     while (walking && gen === walkGen) {
-      if (!stream || busy || talking || document.hidden || !video.videoWidth) { await sleep(600); continue; }
+      if (talking && $("talkPanel").hidden) { talking = false; dictating = false; logEv("Chat was left marked open: fixed"); } // never stay silent because of a closed chat
+      if (!stream || busy || talking || document.hidden || !video.videoWidth) { $("seeing").hidden = false; $("seeing").textContent = "⚠ Live guide paused" + (talking ? " while the chat is open" : busy ? " while checking" : ""); await sleep(600); continue; }
       const t0 = Date.now();
       try {
         const vw = video.videoWidth, vh = video.videoHeight, sc = Math.min(1, 800 / Math.max(vw, vh)); // big enough to read brands on a shelf
@@ -1879,7 +1892,7 @@ Shopping list: ${JSON.stringify(list)}. Also known: Evian water, Barebells prote
 "nearby": YOUR MAIN JOB. Every product, bottle, can, jar, box, packet, bar or fruit you can see anywhere in the picture (on a shelf, table, counter, fridge or in a hand), nearest first, up to 4, even small, partly visible or a little blurry. Read the brand on the pack if you can (e.g. "Evian still water", "Barebells protein bar", "Rio Mare tuna"); otherwise describe it ("a water bottle", "a tin of tuna"). Fill this whenever any product is visible, even if you named it before. For each, "allergens": which of ${JSON.stringify(ALLERGIES)} it clearly contains (e.g. a chocolate bar: ["chocolate", "milk"]; wine or beer: ["alcohol"]), else [].
 "scene": only if NO product is visible: people or obstacles around, at most 6 words. Never describe the room type (no "living room", "a room", "bedroom", "kitchen").
 JSON only, short values:
-{"obstacles": [{"name": "", "side": "left|ahead|right", "steps": 1}], "nearby": [{"name": "", "side": "left|ahead|right", "shelf": "top|middle|bottom|null", "price": number or null, "allergens": []}], "type": "danger|held|other", "held_allergens": [], "name": "the held product or the obstacle, or null", "size": "as printed or null", "list_item": "shopping-list item the held product matches, or null", "side": "left|ahead|right", "price": number or null, "scene": ""}`, c, { fast: false, max: 768, tokens: 500 }); // the smarter model reads products much better
+{"obstacles": [{"name": "", "side": "left|ahead|right", "steps": 1}], "nearby": [{"name": "", "side": "left|ahead|right", "shelf": "top|middle|bottom|null", "price": number or null, "allergens": []}], "type": "danger|held|other", "held_allergens": [], "name": "the held product or the obstacle, or null", "size": "as printed or null", "list_item": "shopping-list item the held product matches, or null", "side": "left|ahead|right", "price": number or null, "scene": ""}`, c, { fast: false, max: 768, tokens: 1000 }); // the smarter model reads products much better
         if (!walking || gen !== walkGen) return;
         guideFails = 0;
         const type = String(r.type || "other"), name = ok(r.name) ? String(r.name) : "";
@@ -1944,7 +1957,7 @@ JSON only, short values:
         }
       } catch (e) {
         logEv("Live guide: " + (e && (e.code || e.message)));
-        if (e && (e.code === "invalid_json" || e instanceof SyntaxError)) { await sleep(200); continue; }
+        if (e && (e.code === "invalid_json" || e instanceof SyntaxError)) { $("seeing").hidden = false; $("seeing").textContent = "⚠ Live guide on · last reply unreadable, trying again"; await sleep(200); continue; }
         if (e && e.code === "rate_limited") { guidePace = Math.min(7000, guidePace + 1000); logEv("Claude busy: waiting " + Math.round(e.wait / 1000) + "s, then one look every " + (guidePace / 1000) + "s"); await sleep(e.wait || 5000); continue; }
         if (e && e.code === "upstream_error") { await sleep(2000); continue; }
         if (e && ["bad_key", "no_credit"].includes(e.code)) { visionFailed(e); if (walking && gen === walkGen) startPhoneWalk(true); return; }
